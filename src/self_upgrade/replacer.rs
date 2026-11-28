@@ -57,7 +57,7 @@ pub fn trigger_restart(current_exe: &Path) -> Result<()> {
             // untested behavior
             use std::os::unix::process::CommandExt; // Import this trait
 
-            println!("Spawning restarter: {}", current_exe.display());
+            tracing::info!("Spawning restarter: {}", current_exe.display());
 
             let err = Command::new(current_exe)
                 .args(std::env::args().skip(1))
