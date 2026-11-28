@@ -29,8 +29,29 @@ struct Cli {
     gen_config: bool,
 }
 
+/// Builds a tracing subscriber configured with local-timezone RFC 3339 timestamps.
+fn build_tracing_subscriber<W>(
+    filter: tracing_subscriber::EnvFilter,
+    ansi: bool,
+    writer: W,
+) -> impl tracing::Subscriber + Send + Sync
+where
+    W: for<'writer> tracing_subscriber::fmt::MakeWriter<'writer> + Send + Sync + 'static,
+{
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_timer(tracing_subscriber::fmt::time::ChronoLocal::rfc_3339())
+        .with_target(true)
+        .with_thread_ids(true)
+        .with_line_number(true)
+        .with_ansi(ansi)
+        .with_writer(writer)
+        .finish()
+}
+
 /// Initializes the tracing subscriber.
 ///
+/// Timestamps are formatted in the host's local timezone using RFC 3339.
 /// When `log_file` is provided, logs are appended to that file with ANSI disabled.
 /// When logging to stdout, ANSI colours are enabled only when stdout is a TTY so
 /// that journal entries (under systemd `StandardOutput=journal`) remain clean.
@@ -46,22 +67,12 @@ fn init_tracing(log_level: &str, log_file: Option<&Path>) {
             .open(path)
             .unwrap_or_else(|e| panic!("Failed to open log file {}: {}", path.display(), e));
 
-        tracing_subscriber::fmt()
-            .with_env_filter(filter)
-            .with_target(true)
-            .with_thread_ids(true)
-            .with_line_number(true)
-            .with_ansi(false)
-            .with_writer(std::sync::Mutex::new(file))
-            .init();
+        let subscriber = build_tracing_subscriber(filter, false, std::sync::Mutex::new(file));
+        tracing_subscriber::util::SubscriberInitExt::init(subscriber);
     } else {
-        tracing_subscriber::fmt()
-            .with_env_filter(filter)
-            .with_target(true)
-            .with_thread_ids(true)
-            .with_line_number(true)
-            .with_ansi(std::io::stderr().is_terminal())
-            .init();
+        let subscriber =
+            build_tracing_subscriber(filter, std::io::stderr().is_terminal(), std::io::stdout);
+        tracing_subscriber::util::SubscriberInitExt::init(subscriber);
     }
 }
 
@@ -244,6 +255,65 @@ mod tests {
             assert!(
                 result.is_err(),
                 "load_config should fail for malformed TOML"
+            );
+        }
+    }
+
+    mod tracing_tests {
+        use super::*;
+        use std::io;
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct SharedBuffer(Arc<Mutex<Vec<u8>>>);
+
+        impl io::Write for SharedBuffer {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuffer {
+            type Writer = SharedBuffer;
+
+            fn make_writer(&'a self) -> Self::Writer {
+                self.clone()
+            }
+        }
+
+        /// Verifies that the tracing subscriber emits RFC 3339 timestamps using the host's local timezone offset.
+        #[test]
+        fn formats_timestamps_in_local_timezone() {
+            let buffer = SharedBuffer::default();
+            let filter = tracing_subscriber::EnvFilter::new("info");
+            let subscriber = build_tracing_subscriber(filter, false, buffer.clone());
+
+            let expected_offset = *chrono::Local::now().offset();
+
+            tracing::subscriber::with_default(subscriber, || {
+                info!("local timezone test");
+            });
+
+            let output = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+            let timestamp_token = output
+                .split_whitespace()
+                .next()
+                .expect("log line should start with a timestamp");
+
+            let parsed =
+                chrono::DateTime::parse_from_rfc3339(timestamp_token).unwrap_or_else(|e| {
+                    panic!("timestamp '{timestamp_token}' should be valid RFC 3339: {e}")
+                });
+
+            assert_eq!(
+                *parsed.offset(),
+                expected_offset,
+                "timestamp '{timestamp_token}' should use the host's local timezone offset ({expected_offset})"
             );
         }
     }
