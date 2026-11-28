@@ -97,6 +97,7 @@ pub fn init_stdout_logging(log_level: &str) {
             tracing_subscriber::EnvFilter::from_default_env()
                 .add_directive(log_level.parse().unwrap()),
         )
+        .with_timer(tracing_subscriber::fmt::time::ChronoLocal::rfc_3339())
         .init();
 }
 
