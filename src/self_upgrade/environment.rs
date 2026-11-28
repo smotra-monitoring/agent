@@ -65,8 +65,8 @@ mod tests {
     /// Ensures the helper can detect launchd parent process on macOS.
     fn detects_launchd_parent() {
         let result = is_managed_by_launchd();
-        // We can't guarantee the test environment, so we just print the result.
-        println!("is_managed_by_launchd: {}", result);
+        // We can't guarantee the test environment, so we just log the result.
+        tracing::debug!("is_managed_by_launchd: {}", result);
 
         // Note: In a real test, we would mock the sysinfo calls to simulate different parent processes.
     }
