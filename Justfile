@@ -1,7 +1,12 @@
-all: test generate-omg
+set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
+
+all: clean generate-omg test
 
 help:
     @just --list
+
+clean:
+    cargo clean
 
 generate-omg:
     omg --input api/openapi/api/spec.yaml --output src/openapi/omg/generated/
